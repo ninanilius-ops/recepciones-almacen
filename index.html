@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Recepción de paquetes</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f3a5f">
+<link rel="manifest" href="manifest.json">
+<style>
+:root{--bg:#f3f5f8;--card:#fff;--ink:#16202c;--mut:#5b6877;--pri:#1f3a5f;--ok:#1d7a46;--warn:#b7791f;--bad:#b42318;--line:#d6dce4}
+@media(prefers-color-scheme:dark){:root{--bg:#10151c;--card:#1a222d;--ink:#e8edf3;--mut:#98a5b5;--pri:#6f9bd6;--ok:#4cc38a;--warn:#e2b04a;--bad:#f07a6e;--line:#2c3746}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--ink);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{padding:14px 16px;font-weight:700;font-size:18px;display:flex;justify-content:space-between;align-items:center}
+main{padding:0 14px 40px;max-width:560px;margin:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+button{font:inherit;border:0;border-radius:8px;padding:14px;background:var(--pri);color:#fff;width:100%;margin-top:8px;font-weight:600}
+button.sec{background:transparent;color:var(--pri);border:1px solid var(--pri)}button:disabled{opacity:.5}
+.big{padding:26px 14px;font-size:20px}
+input,select,textarea{font:inherit;width:100%;padding:11px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);margin:4px 0 10px}
+label{font-size:14px;color:var(--mut)}
+.stats{display:flex;gap:8px}.stats div{flex:1;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px}.stats b{display:block;font-size:26px}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:14px;padding:4px 10px;margin:3px 3px 0 0;font-size:13px}
+.n-segura{border-left:5px solid var(--ok)}.n-posible,.n-ambigua{border-left:5px solid var(--warn)}.n-ninguna{border-left:5px solid var(--bad)}
+.pend{background:#fff3bf;color:#3b3000}.mut{color:var(--mut);font-size:14px}.hide{display:none}
+.row{display:flex;gap:8px}.row>*{flex:1}
+</style>
+</head>
+<body>
+<header><span>Recepción de paquetes</span><span id="cfgbtn" class="mut" style="cursor:pointer">Ajustes</span></header>
+<main>
+<section id="cfg" class="hide card">
+ <label>URL de la API (Apps Script)</label><input id="u" inputmode="url">
+ <label>Clave de acceso</label><input id="t" type="password">
+ <button id="savecfg">Guardar y conectar</button>
+</section>
+
+<section id="home" class="hide">
+ <div class="stats"><div><b id="sHoy">–</b>Hoy</div><div><b id="sSin">–</b>Sin identificar</div><div><b id="sIde">–</b>Identificados</div></div>
+ <button class="big" id="nuevo" style="margin-top:14px">Registrar paquete</button>
+ <button class="sec" id="verlista">Ver paquetes sin identificar</button>
+</section>
+
+<section id="scan" class="hide">
+ <div class="card">
+  <input id="file" type="file" accept="image/*" capture="environment" class="hide">
+  <button id="foto">Fotografiar etiqueta</button>
+  <button class="sec" id="mas" style="display:none">Añadir otra foto (estado, daños)</button>
+  <div id="estado" class="mut" style="margin-top:8px"></div>
+  <div id="chips"></div>
+ </div>
+ <div class="card" id="form">
+  <label>Tracking (corrígelo o escríbelo si no se ha leído)</label><input id="trk" autocapitalize="characters">
+  <label>Número de pedido (opcional)</label><input id="ped">
+  <label>Transportista</label><input id="car">
+  <label>Estado exterior del paquete</label>
+  <select id="fis"><option>Correcto</option><option>Golpeado</option><option>Abierto</option><option>Dañado</option><option>Mojado</option></select>
+  <label>Observaciones</label><textarea id="obs" rows="2"></textarea>
+  <button id="buscar">Buscar coincidencias</button>
+ </div>
+ <div id="res"></div>
+</section>
+
+<section id="list" class="hide"><div id="items"></div><button class="sec" id="volver1">Volver</button></section>
+</main>
+
+<script>
+const $=s=>document.querySelector(s),L=localStorage;
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let st;const reset=()=>st={fotos:[],tokens:[],codigos:''};reset();
+function show(v){['cfg','home','scan','list'].forEach(x=>$('#'+x).classList.toggle('hide',x!==v));}
+async function api(action,data={}){
+ const r=await fetch(L.u,{method:'POST',body:JSON.stringify({...data,action,token:L.t})});
+ const j=await r.json();if(!j.ok)throw new Error(j.error);return j;}
+async function home(){show('home');try{const j=await api('listar');$('#sHoy').textContent=j.hoy;$('#sSin').textContent=j.sinIdentificar;$('#sIde').textContent=j.identificados;}catch(e){alert(e.message);}}
+$('#cfgbtn').onclick=()=>{$('#u').value=L.u||'';$('#t').value=L.t||'';show('cfg');};
+$('#savecfg').onclick=async()=>{L.u=$('#u').value.trim();L.t=$('#t').value.trim();try{await api('ping');home();}catch(e){alert('No conecta: '+e.message);}};
+$('#nuevo').onclick=()=>{reset();['trk','ped','car','obs'].forEach(i=>$('#'+i).value='');$('#chips').innerHTML='';$('#res').innerHTML='';$('#estado').textContent='';$('#mas').style.display='none';show('scan');};
+$('#volver1').onclick=home;$('#verlista').onclick=lista;
+$('#foto').onclick=()=>$('#file').click();$('#mas').onclick=()=>$('#file').click();
+
+$('#file').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;e.target.value='';
+ const bmp=await createImageBitmap(f),k=Math.min(1,1600/Math.max(bmp.width,bmp.height));
+ const c=document.createElement('canvas');c.width=bmp.width*k;c.height=bmp.height*k;c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+ st.fotos.push({b64:c.toDataURL('image/jpeg',.82).split(',')[1],mime:'image/jpeg'});
+ $('#mas').style.display='block';
+ if(st.fotos.length===1)await leer(c);else $('#estado').textContent=st.fotos.length+' fotos listas';
+};
+async function leer(c){
+ const toks=new Set();
+ $('#estado').textContent='Leyendo códigos de barras…';
+ try{if('BarcodeDetector' in window){const d=new BarcodeDetector();const b=await d.detect(c);b.forEach(x=>{toks.add(x.rawValue);st.codigos+=x.rawValue+' ';});}}catch(e){}
+ $('#estado').textContent='Leyendo texto de la etiqueta (OCR)…';
+ try{
+  if(!window.Tesseract)await new Promise((ok,ko)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';s.onload=ok;s.onerror=ko;document.head.appendChild(s);});
+  const r=await Tesseract.recognize(c,'eng');
+  (r.data.text.toUpperCase().match(/[A-Z0-9][A-Z0-9 ]{6,}[A-Z0-9]/g)||[]).forEach(m=>toks.add(m));
+ }catch(e){$('#estado').textContent='OCR no disponible: introduce el tracking a mano.';}
+ st.tokens=[...new Set([...toks].map(t=>t.toUpperCase().replace(/[^A-Z0-9]/g,'')).filter(t=>t.length>=8&&t.length<=40&&/\d/.test(t)))];
+ $('#chips').innerHTML=st.tokens.map(t=>`<span class="chip" data-t="${esc(t)}">${esc(t)}</span>`).join('');
+ document.querySelectorAll('.chip').forEach(x=>x.onclick=()=>$('#trk').value=x.dataset.t);
+ if(st.tokens.length&&!$('#trk').value)$('#trk').value=st.tokens[0];
+ $('#estado').textContent=st.tokens.length?'Toca el código correcto o corrígelo.':'No se ha leído ningún código: escríbelo a mano.';
+}
+const toks=()=>[...new Set([$('#trk').value,...st.tokens])].filter(Boolean);
+const base=()=>({tokens:toks(),tracking:$('#trk').value.trim(),pedido:$('#ped').value.trim(),transportista:$('#car').value.trim(),estadoFisico:$('#fis').value,obs:$('#obs').value.trim(),codigos:st.codigos.trim(),fotos:st.fotos});
+
+$('#buscar').onclick=async()=>{
+ if(!st.fotos.length)return alert('Haz primero la fotografía de la etiqueta.');
+ const b=$('#buscar');b.disabled=true;b.textContent='Buscando…';
+ try{const j=await api('buscar',{tokens:toks(),pedido:$('#ped').value});render(j);}catch(e){alert(e.message);}
+ b.disabled=false;b.textContent='Buscar coincidencias';
+};
+const titulo={segura:'Coincidencia segura',posible:'Posibles coincidencias',ambigua:'Varias coincidencias: elige a mano',ninguna:'Sin coincidencias'};
+function render(j){
+ const cs=j.candidatos.map((c,i)=>`<label class="card" style="display:block"><input type="checkbox" class="cb" value="${esc(c.rma)}" ${j.nivel==='segura'?'checked':''} style="width:auto;margin-right:8px"><b>${esc(c.rma)}</b> · ${esc(c.tipo)} · ${esc(c.estado)}<br>Pedido ${esc(c.pedido)} · ${esc(c.cliente)}<br><span class="mut">${esc(c.articulo)} — ${esc(c.motivo)}</span></label>`).join('');
+ const pista=j.pista?`<div class="mut">Pista en envíos: pedido ${esc(j.pista.pedido)} · ${esc(j.pista.cliente)}</div>`:'';
+ const dup=j.duplicado?`<div class="card pend">Este tracking ya está registrado: ${esc(j.duplicado.id)}</div>`:'';
+ $('#res').innerHTML=`<div class="card n-${j.nivel}"><b>${titulo[j.nivel]}</b>${pista}</div>${dup}${cs}<button id="guardar">${j.nivel==='segura'?'Confirmar y guardar':'Guardar'}</button>`;
+ $('#guardar').onclick=()=>guardar(!!j.duplicado);
+}
+async function guardar(forzar){
+ const rmas=[...document.querySelectorAll('.cb:checked')].map(x=>x.value);
+ if(forzar&&!confirm('Ya existe una recepción con este tracking. ¿Registrar de todos modos?'))return;
+ const g=$('#guardar');g.disabled=true;g.textContent='Guardando…';
+ try{const j=await api('registrar',{...base(),rmas,forzar});
+  $('#res').innerHTML=`<div class="card n-segura"><b>${esc(j.id)}</b> registrado<br>${esc(j.estado)}${j.rmas.length?' · '+esc(j.rmas.join(', ')):''}</div><button id="otro">Registrar otro paquete</button><button class="sec" id="inicio">Inicio</button>`;
+  $('#otro').onclick=$('#nuevo').onclick;$('#inicio').onclick=home;
+ }catch(e){alert(e.message);g.disabled=false;g.textContent='Guardar';}
+}
+async function lista(){
+ show('list');$('#items').innerHTML='<p class="mut">Cargando…</p>';
+ try{const j=await api('listar');
+  $('#items').innerHTML=j.pendientes.length?j.pendientes.map(p=>`<div class="card pend"><b>${esc(p.id)}</b> · ${esc(p.fecha)}<br>${esc(p.tracking||'Sin tracking')} ${p.pedido?'· Pedido '+esc(p.pedido):''}<br>${p.foto?`<a href="${esc(p.foto)}" target="_blank">Ver foto</a>`:''}
+   <div class="row"><button data-a="v" data-id="${esc(p.id)}">Vincular RMA</button><button data-a="D" data-id="${esc(p.id)}">Nueva devolución</button><button data-a="R" data-id="${esc(p.id)}">Nueva reparación</button></div></div>`).join(''):'<p class="mut">No hay paquetes pendientes.</p>';
+  document.querySelectorAll('#items button').forEach(b=>b.onclick=()=>accion(b.dataset.a,b.dataset.id));
+ }catch(e){alert(e.message);}
+}
+async function accion(a,id){
+ try{
+  if(a==='v'){const m=prompt('RMA o REPSAT a vincular (varios separados por coma):');if(!m)return;await api('vincular',{id,rmas:m.split(',').map(s=>s.trim().toUpperCase())});}
+  else{const tipo=a==='D'?'Devolución':'Reparación';if(!confirm('¿Crear nueva '+tipo.toLowerCase()+' para '+id+'?'))return;const j=await api('crear',{id,tipo});alert('Creado '+j.rma);}
+  lista();
+ }catch(e){alert(e.message);}
+}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+L.u&&L.t?home():($('#cfgbtn').click());
+</script>
+</body>
+</html>
