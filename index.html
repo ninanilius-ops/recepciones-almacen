@@ -35,7 +35,7 @@ label{font-size:14px;color:var(--mut)}
 </section>
 
 <section id="home" class="hide">
- <div class="stats"><div><b id="sHoy">–</b>Hoy</div><div><b id="sSin">–</b>Sin identificar</div><div><b id="sIde">–</b>Identificados</div></div>
+ <div class="stats" style="font-size:13px"><div><b id="sHoy">–</b>Hoy</div><div><b id="sSin">–</b>Sin identificar</div><div><b id="sVin">–</b>Por vincular</div><div><b id="sIde">–</b>Vinculados</div></div>
  <button class="big" id="nuevo" style="margin-top:14px">Registrar paquete</button>
  <button class="sec" id="verlista">Ver paquetes sin identificar</button>
 </section>
@@ -53,7 +53,7 @@ label{font-size:14px;color:var(--mut)}
   <label>Número de pedido (opcional)</label><input id="ped">
   <label>Transportista</label><input id="car">
   <label>Estado exterior del paquete</label>
-  <select id="fis"><option>Correcto</option><option>Golpeado</option><option>Abierto</option><option>Dañado</option><option>Mojado</option></select>
+  <select id="fis"></select>
   <label>Observaciones</label><textarea id="obs" rows="2"></textarea>
   <button id="buscar">Buscar coincidencias</button>
  </div>
@@ -66,12 +66,13 @@ label{font-size:14px;color:var(--mut)}
 <script>
 const $=s=>document.querySelector(s),L=localStorage;
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let st;const reset=()=>st={fotos:[],tokens:[],codigos:''};reset();
+let st;const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random().toString(36).slice(2);
+const reset=()=>st={fotos:[],tokens:[],codigos:'',opId:uid(),busy:false};reset();
 function show(v){['cfg','home','scan','list'].forEach(x=>$('#'+x).classList.toggle('hide',x!==v));}
 async function api(action,data={}){
  const r=await fetch(L.u,{method:'POST',body:JSON.stringify({...data,action,token:L.t})});
  const j=await r.json();if(!j.ok)throw new Error(j.error);return j;}
-async function home(){show('home');try{const j=await api('listar');$('#sHoy').textContent=j.hoy;$('#sSin').textContent=j.sinIdentificar;$('#sIde').textContent=j.identificados;}catch(e){alert(e.message);}}
+async function home(){show('home');try{const j=await api('listar');$('#sHoy').textContent=j.hoy;$('#sSin').textContent=j.sinIdentificar;$('#sVin').textContent=j.porVincular;$('#sIde').textContent=j.vinculados;const c=await api('config');$('#fis').innerHTML=c.fisico.map(o=>`<option>${esc(o)}</option>`).join('');}catch(e){alert(e.message);}}
 $('#cfgbtn').onclick=()=>{$('#u').value=L.u||'';$('#t').value=L.t||'';show('cfg');};
 $('#savecfg').onclick=async()=>{L.u=$('#u').value.trim();L.t=$('#t').value.trim();try{await api('ping');home();}catch(e){alert('No conecta: '+e.message);}};
 $('#nuevo').onclick=()=>{reset();['trk','ped','car','obs'].forEach(i=>$('#'+i).value='');$('#chips').innerHTML='';$('#res').innerHTML='';$('#estado').textContent='';$('#mas').style.display='none';show('scan');};
@@ -111,7 +112,7 @@ $('#buscar').onclick=async()=>{
  try{const j=await api('buscar',{tokens:toks(),pedido:$('#ped').value});render(j);}catch(e){alert(e.message);}
  b.disabled=false;b.textContent='Buscar coincidencias';
 };
-const titulo={segura:'Coincidencia segura',posible:'Posibles coincidencias',ambigua:'Varias coincidencias: elige a mano',ninguna:'Sin coincidencias'};
+const titulo={pedido:'Pedido identificado, pero sin devolución ni reparación asociada',segura:'Coincidencia segura',posible:'Posibles coincidencias',ambigua:'Varias coincidencias: elige a mano',ninguna:'Sin coincidencias'};
 function render(j){
  const cs=j.candidatos.map((c,i)=>`<label class="card" style="display:block"><input type="checkbox" class="cb" value="${esc(c.rma)}" ${j.nivel==='segura'?'checked':''} style="width:auto;margin-right:8px"><b>${esc(c.rma)}</b> · ${esc(c.tipo)} · ${esc(c.estado)}<br>Pedido ${esc(c.pedido)} · ${esc(c.cliente)}<br><span class="mut">${esc(c.articulo)} — ${esc(c.motivo)}</span></label>`).join('');
  const pista=j.pista?`<div class="mut">Pista en envíos: pedido ${esc(j.pista.pedido)} · ${esc(j.pista.cliente)}</div>`:'';
@@ -120,28 +121,33 @@ function render(j){
  $('#guardar').onclick=()=>guardar(!!j.duplicado);
 }
 async function guardar(forzar){
+ if(st.busy)return;
  const rmas=[...document.querySelectorAll('.cb:checked')].map(x=>x.value);
  if(forzar&&!confirm('Ya existe una recepción con este tracking. ¿Registrar de todos modos?'))return;
- const g=$('#guardar');g.disabled=true;g.textContent='Guardando…';
- try{const j=await api('registrar',{...base(),rmas,forzar});
-  $('#res').innerHTML=`<div class="card n-segura"><b>${esc(j.id)}</b> registrado<br>${esc(j.estado)}${j.rmas.length?' · '+esc(j.rmas.join(', ')):''}</div><button id="otro">Registrar otro paquete</button><button class="sec" id="inicio">Inicio</button>`;
+ const g=$('#guardar');st.busy=true;g.disabled=true;g.textContent='Guardando…';
+ try{const j=await api('registrar',{...base(),rmas,forzar,opId:st.opId});
+  if(j.duplicado){alert('Este tracking ya está registrado: '+j.duplicado.id);g.disabled=false;g.textContent='Guardar';st.busy=false;return;}
+  const mv=(j.movimientos||[]).map(m=>`<div class="mut">${esc(m.rma)}: ${esc(m.msg||m.error)}</div>`).join('');
+  $('#res').innerHTML=`<div class="card n-segura"><b>${esc(j.id)}</b> ${j.repetido?'ya estaba registrado (no se ha duplicado)':'registrado'}<br>${esc(j.estado)}${j.rmas.length?' · '+esc(j.rmas.join(', ')):''}${mv}</div><button id="otro">Registrar otro paquete</button><button class="sec" id="inicio">Inicio</button>`;
   $('#otro').onclick=$('#nuevo').onclick;$('#inicio').onclick=home;
- }catch(e){alert(e.message);g.disabled=false;g.textContent='Guardar';}
+ }catch(e){alert(e.message+'\n\nSi no estás seguro de que se guardó, pulsa Guardar otra vez: no se duplicará.');g.disabled=false;g.textContent='Guardar';}
+ st.busy=false;
 }
 async function lista(){
  show('list');$('#items').innerHTML='<p class="mut">Cargando…</p>';
  try{const j=await api('listar');
-  $('#items').innerHTML=j.pendientes.length?j.pendientes.map(p=>`<div class="card pend"><b>${esc(p.id)}</b> · ${esc(p.fecha)}<br>${esc(p.tracking||'Sin tracking')} ${p.pedido?'· Pedido '+esc(p.pedido):''}<br>${p.foto?`<a href="${esc(p.foto)}" target="_blank">Ver foto</a>`:''}
+  $('#items').innerHTML=j.pendientes.length?j.pendientes.map(p=>`<div class="card pend"><b>${esc(p.id)}</b> · ${esc(p.fecha)} <span class="chip">${esc(p.etiqueta)}</span><br>${esc(p.tracking||'Sin tracking')} ${p.pedido?'· Pedido '+esc(p.pedido):''}<br>${p.foto?`<a href="${esc(p.foto)}" target="_blank">Ver foto</a>`:''}
    <div class="row"><button data-a="v" data-id="${esc(p.id)}">Vincular RMA</button><button data-a="D" data-id="${esc(p.id)}">Nueva devolución</button><button data-a="R" data-id="${esc(p.id)}">Nueva reparación</button></div></div>`).join(''):'<p class="mut">No hay paquetes pendientes.</p>';
   document.querySelectorAll('#items button').forEach(b=>b.onclick=()=>accion(b.dataset.a,b.dataset.id));
  }catch(e){alert(e.message);}
 }
 async function accion(a,id){
+ if(st.busy)return;
  try{
-  if(a==='v'){const m=prompt('RMA o REPSAT a vincular (varios separados por coma):');if(!m)return;await api('vincular',{id,rmas:m.split(',').map(s=>s.trim().toUpperCase())});}
-  else{const tipo=a==='D'?'Devolución':'Reparación';if(!confirm('¿Crear nueva '+tipo.toLowerCase()+' para '+id+'?'))return;const j=await api('crear',{id,tipo});alert('Creado '+j.rma);}
-  lista();
- }catch(e){alert(e.message);}
+  if(a==='v'){const m=prompt('RMA o REPSAT a vincular (varios separados por coma):');if(!m)return;st.busy=true;const j=await api('vincular',{id,rmas:m.split(',').map(s=>s.trim().toUpperCase()),opId:uid()});alert((j.movimientos||[]).map(x=>x.rma+': '+(x.msg||x.error)).join('\n')||'Vinculado');}
+  else{const tipo=a==='D'?'Devolución':'Reparación';if(!confirm('¿Crear nueva '+tipo.toLowerCase()+' para '+id+'?'))return;st.busy=true;const j=await api('crear',{id,tipo,opId:uid()});alert('Creado '+j.rma);}
+  st.busy=false;lista();
+ }catch(e){st.busy=false;alert(e.message);}
 }
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 L.u&&L.t?home():($('#cfgbtn').click());
