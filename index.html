@@ -23,11 +23,13 @@ label{font-size:14px;color:var(--mut)}
 .n-segura{border-left:5px solid var(--ok)}.n-posible,.n-ambigua{border-left:5px solid var(--warn)}.n-ninguna{border-left:5px solid var(--bad)}
 .pend{background:#fff3bf;color:#3b3000}.mut{color:var(--mut);font-size:14px}.hide{display:none}
 .row{display:flex;gap:8px}.row>*{flex:1}
+.job{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0 0 8px;font-size:14px}.job.err{border-color:var(--bad)}.job button{margin-top:6px;padding:8px}
 </style>
 </head>
 <body>
 <header><span>Recepción de paquetes</span><span id="cfgbtn" class="mut" style="cursor:pointer">Ajustes</span></header>
 <main>
+<div id="jobs"></div>
 <section id="cfg" class="hide card">
  <label>URL de la API (Apps Script)</label><input id="u" inputmode="url">
  <label>Clave de acceso</label><input id="t" type="password">
@@ -81,9 +83,9 @@ $('#foto').onclick=()=>$('#file').click();$('#mas').onclick=()=>$('#file').click
 
 $('#file').onchange=async e=>{
  const f=e.target.files[0];if(!f)return;e.target.value='';
- const bmp=await createImageBitmap(f),k=Math.min(1,1600/Math.max(bmp.width,bmp.height));
+ const bmp=await createImageBitmap(f),k=Math.min(1,1400/Math.max(bmp.width,bmp.height));
  const c=document.createElement('canvas');c.width=bmp.width*k;c.height=bmp.height*k;c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
- st.fotos.push({b64:c.toDataURL('image/jpeg',.82).split(',')[1],mime:'image/jpeg'});
+ st.fotos.push({b64:c.toDataURL('image/jpeg',.75).split(',')[1],mime:'image/jpeg'});
  $('#mas').style.display='block';
  if(st.fotos.length===1)await leer(c);else $('#estado').textContent=st.fotos.length+' fotos listas';
 };
@@ -102,9 +104,10 @@ async function leer(c){
  document.querySelectorAll('.chip').forEach(x=>x.onclick=()=>$('#trk').value=x.dataset.t);
  if(st.tokens.length&&!$('#trk').value)$('#trk').value=st.tokens[0];
  $('#estado').textContent=st.tokens.length?'Toca el código correcto o corrígelo.':'No se ha leído ningún código: escríbelo a mano.';
+ if($('#trk').value)$('#buscar').click();
 }
 const toks=()=>[...new Set([$('#trk').value,...st.tokens])].filter(Boolean);
-const base=()=>({tokens:toks(),tracking:$('#trk').value.trim(),pedido:$('#ped').value.trim(),transportista:$('#car').value.trim(),estadoFisico:$('#fis').value,obs:$('#obs').value.trim(),codigos:st.codigos.trim(),fotos:st.fotos});
+const base=()=>({tokens:toks(),tracking:$('#trk').value.trim(),pedido:$('#ped').value.trim(),transportista:$('#car').value.trim(),estadoFisico:$('#fis').value,obs:$('#obs').value.trim(),codigos:st.codigos.trim(),serie:($('#ser')||{}).value||'',fotos:st.fotos});
 
 $('#buscar').onclick=async()=>{
  if(!st.fotos.length)return alert('Haz primero la fotografía de la etiqueta.');
@@ -114,25 +117,43 @@ $('#buscar').onclick=async()=>{
 };
 const titulo={pedido:'Pedido identificado, pero sin devolución ni reparación asociada',segura:'Coincidencia segura',posible:'Posibles coincidencias',ambigua:'Varias coincidencias: elige a mano',ninguna:'Sin coincidencias'};
 function render(j){
- const cs=j.candidatos.map((c,i)=>`<label class="card" style="display:block"><input type="checkbox" class="cb" value="${esc(c.rma)}" ${j.nivel==='segura'?'checked':''} style="width:auto;margin-right:8px"><b>${esc(c.rma)}</b> · ${esc(c.tipo)} · ${esc(c.estado)}<br>Pedido ${esc(c.pedido)} · ${esc(c.cliente)}<br><span class="mut">${esc(c.articulo)} — ${esc(c.motivo)}</span></label>`).join('');
+ const cs=j.candidatos.map((c,i)=>`<label class="card" style="display:block"><input type="checkbox" class="cb" data-t="${esc(c.tipo)}" value="${esc(c.rma)}" ${j.nivel==='segura'?'checked':''} style="width:auto;margin-right:8px"><b>${esc(c.rma)}</b> · ${esc(c.tipo)} · ${esc(c.estado)}<br>Pedido ${esc(c.pedido)} · ${esc(c.cliente)}<br><span class="mut">${esc(c.articulo)} — ${esc(c.motivo)}</span></label>`).join('');
  const pista=j.pista?`<div class="mut">Pista en envíos: pedido ${esc(j.pista.pedido)} · ${esc(j.pista.cliente)}</div>`:'';
  const dup=j.duplicado?`<div class="card pend">Este tracking ya está registrado: ${esc(j.duplicado.id)}</div>`:'';
- $('#res').innerHTML=`<div class="card n-${j.nivel}"><b>${titulo[j.nivel]}</b>${pista}</div>${dup}${cs}<button id="guardar">${j.nivel==='segura'?'Confirmar y guardar':'Guardar'}</button>`;
+ $('#res').innerHTML=`<div class="card n-${j.nivel}"><b>${titulo[j.nivel]}</b>${pista}</div>${dup}${cs}<div id="serieBox" class="hide"><label>Número de serie (reparación)</label><input id="ser" autocapitalize="characters"></div><button id="guardar">Guardar y siguiente paquete</button>`;
+ document.querySelectorAll('.cb').forEach(x=>x.onchange=updSerie);updSerie();
  $('#guardar').onclick=()=>guardar(!!j.duplicado);
 }
-async function guardar(forzar){
- if(st.busy)return;
- const rmas=[...document.querySelectorAll('.cb:checked')].map(x=>x.value);
+function updSerie(){const b=$('#serieBox');if(b)b.classList.toggle('hide',![...document.querySelectorAll('.cb:checked')].some(x=>x.dataset.t==='Reparación'));}
+const jobs=[];let running=false;
+function guardar(forzar){
+ const rmas=[...document.querySelectorAll('.cb:checked')].map(x=>x.value),sb=$('#serieBox');
+ if(sb&&!sb.classList.contains('hide')&&!$('#ser').value.trim()&&!confirm('Esta reparación no tiene número de serie. ¿Guardar sin él?'))return;
  if(forzar&&!confirm('Ya existe una recepción con este tracking. ¿Registrar de todos modos?'))return;
- const g=$('#guardar');st.busy=true;g.disabled=true;g.textContent='Guardando…';
- try{const j=await api('registrar',{...base(),rmas,forzar,opId:st.opId});
-  if(j.duplicado){alert('Este tracking ya está registrado: '+j.duplicado.id);g.disabled=false;g.textContent='Guardar';st.busy=false;return;}
-  const mv=(j.movimientos||[]).map(m=>`<div class="mut">${esc(m.rma)}: ${esc(m.msg||m.error)}</div>`).join('');
-  $('#res').innerHTML=`<div class="card n-segura"><b>${esc(j.id)}</b> ${j.repetido?'ya estaba registrado (no se ha duplicado)':'registrado'}<br>${esc(j.estado)}${j.rmas.length?' · '+esc(j.rmas.join(', ')):''}${mv}</div><button id="otro">Registrar otro paquete</button><button class="sec" id="inicio">Inicio</button>`;
-  $('#otro').onclick=$('#nuevo').onclick;$('#inicio').onclick=home;
- }catch(e){alert(e.message+'\n\nSi no estás seguro de que se guardó, pulsa Guardar otra vez: no se duplicará.');g.disabled=false;g.textContent='Guardar';}
- st.busy=false;
+ jobs.push({p:{...base(),rmas,forzar,opId:st.opId},t:$('#trk').value.trim()||'sin tracking',s:'cola'});
+ showJobs();runQueue();
+ $('#nuevo').onclick();$('#file').click();
 }
+async function runQueue(){
+ if(running)return;running=true;
+ for(const j of jobs){
+  if(j.s!=='cola')continue;j.s='enviando';showJobs();
+  try{const r=await api('registrar',j.p);if(r.duplicado){j.s='error';j.m='Ya registrado: '+r.duplicado.id;}else{j.s='ok';j.r=r;}}
+  catch(e){j.s='error';j.m=e.message;}
+  showJobs();
+ }
+ running=false;
+ if(!$('#home').classList.contains('hide'))home();
+}
+function showJobs(){
+ const ini=Math.max(0,jobs.length-5);
+ $('#jobs').innerHTML=jobs.slice(ini).map((j,k)=>{const i=ini+k;
+  if(j.s==='ok'){const r=j.r;return `<div class="job">✓ <b>${esc(r.id)}</b> · ${esc(r.estado)}${r.rmas.length?' · '+esc(r.rmas.join(', ')):''}${(r.movimientos||[]).map(m=>`<div class="mut">${esc(m.rma)}: ${esc(m.msg||m.error)}</div>`).join('')}</div>`;}
+  if(j.s==='error')return `<div class="job err">⚠ ${esc(j.t)}: ${esc(j.m)}<br><button class="sec rt" data-i="${i}">Reintentar (no se duplica)</button></div>`;
+  return `<div class="job">⏳ Guardando ${esc(j.t)}…</div>`;}).join('');
+ document.querySelectorAll('.rt').forEach(b=>b.onclick=()=>{jobs[+b.dataset.i].s='cola';showJobs();runQueue();});
+}
+addEventListener('beforeunload',e=>{if(jobs.some(j=>j.s!=='ok')){e.preventDefault();e.returnValue='';}});
 async function lista(){
  show('list');$('#items').innerHTML='<p class="mut">Cargando…</p>';
  try{const j=await api('listar');
@@ -144,11 +165,12 @@ async function lista(){
 async function accion(a,id){
  if(st.busy)return;
  try{
-  if(a==='v'){const m=prompt('RMA o REPSAT a vincular (varios separados por coma):');if(!m)return;st.busy=true;const j=await api('vincular',{id,rmas:m.split(',').map(s=>s.trim().toUpperCase()),opId:uid()});alert((j.movimientos||[]).map(x=>x.rma+': '+(x.msg||x.error)).join('\n')||'Vinculado');}
-  else{const tipo=a==='D'?'Devolución':'Reparación';if(!confirm('¿Crear nueva '+tipo.toLowerCase()+' para '+id+'?'))return;st.busy=true;const j=await api('crear',{id,tipo,opId:uid()});alert('Creado '+j.rma);}
+  if(a==='v'){const m=prompt('RMA o REPSAT a vincular (varios separados por coma):');if(!m)return;const serie=/REPSAT/i.test(m)?(prompt('Número de serie de la reparación (opcional):')||''):'';st.busy=true;const j=await api('vincular',{id,rmas:m.split(',').map(s=>s.trim().toUpperCase()),serie,opId:uid()});alert((j.movimientos||[]).map(x=>x.rma+': '+(x.msg||x.error)).join('\n')||'Vinculado');}
+  else{const tipo=a==='D'?'Devolución':'Reparación';if(!confirm('¿Crear nueva '+tipo.toLowerCase()+' para '+id+'?'))return;const serie=a==='R'?(prompt('Número de serie (opcional):')||''):'';st.busy=true;const j=await api('crear',{id,tipo,serie,opId:uid()});alert('Creado '+j.rma);}
   st.busy=false;lista();
  }catch(e){st.busy=false;alert(e.message);}
 }
+$('#trk').oninput=$('#ped').oninput=()=>{$('#res').innerHTML='';};
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 L.u&&L.t?home():($('#cfgbtn').click());
 </script>
